@@ -1,7 +1,7 @@
 import asyncio
 from typing import Optional
 
-from pyrofork import Client as PyrogramClient
+from pyrogram import Client as PyrogramClient
 from TgCrypto import crypto
 
 
