@@ -9,9 +9,9 @@ class Config:
     API_HASH: str
     BOT_TOKEN: str
     MONGO_URI: str
-    DB_NAME: str = "urlupload"
     OWNER_ID: int
     ADMINS: list[int]
+    DB_NAME: str = "urlupload"
     PREMIUM_SESSION: Optional[str] = None
     LOG_CHANNEL: Optional[int] = None
     PORT: int = 8080
@@ -48,9 +48,9 @@ def load_config() -> Config:
         API_HASH=api_hash,
         BOT_TOKEN=bot_token,
         MONGO_URI=mongo_uri,
-        DB_NAME=db_name,
         OWNER_ID=owner_id,
         ADMINS=admins,
+        DB_NAME=db_name,
         PREMIUM_SESSION=premium_session,
         LOG_CHANNEL=log_channel,
         PORT=port,
