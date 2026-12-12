@@ -1,8 +1,8 @@
 import asyncio
 from typing import Optional
 
-from pyrogram import Client as PyrogramClient
-from TgCrypto import crypto
+from pyrofork import Client as PyrogramClient
+import TgCrypto
 
 
 class BotClient:
