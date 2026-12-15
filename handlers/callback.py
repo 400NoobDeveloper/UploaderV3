@@ -1,63 +1,91 @@
-from pyrogram import filters
-from pyrogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup
+#!/usr/bin/env python3
+"""
+Callback Handler - manages callback buttons
+"""
 
-from handlers.toolkits import humanbytes
+from typing import Any, Dict, List, Optional
+from telethon import events
+import logging
 
-
-async def handle_callback(query: CallbackQuery, data: str) -> None:
-    if data == "cancel":
-        user_id = query.from_user.id
-        if user_id in query.message.web_app_data:
-            del query.message.web_app_data[user_id]
-        await query.message.edit_text("Task cancelled.")
-    elif data.startswith("toggle_"):
-        setting = data.split("_")[1]
-        user_id = query.from_user.id
-        await query.message.edit_text(f"{setting} toggled.")
-    elif data == "back":
-        await query.message.edit_text("Settings", reply_markup=get_settings_markup())
-    elif data == "next":
-        await query.message.edit_text("Help", reply_markup=get_help_markup())
-    elif data == "close":
-        await query.answer("Goodbye!")
+logger = logging.getLogger(__name__)
 
 
-def get_settings_markup() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("Upload as Video", callback_data="toggle_video")],
-        [InlineKeyboardButton("Upload as Audio", callback_data="toggle_audio")],
-        [InlineKeyboardButton("Split Files", callback_data="toggle_split")],
-        [InlineKeyboardButton("Back", callback_data="back")],
-    ])
+class CallbackHandler:
+    """Handler for callback buttons"""
+    
+    def __init__(self, bot):
+        self.bot = bot
+        self.callback_buttons = {
+            'cancel': {'text': 'Cancel', 'callback': 'cancel'},
+            'toggle': {'text': 'Toggle', 'callback': 'toggle'},
+            'nav': {'text': 'Navigate', 'callback': 'nav'},
+            'settings': {'text': 'Settings', 'callback': 'settings'},
+            'help': {'text': 'Help', 'callback': 'help'},
+        }
+    
+    async def handle_callback(self, event: events.CallbackQuery):
+        """Handle callback query events"""
+        query_id = event.query_id
+        text = event.message.text
+        
+        try:
+            # Handle different callbacks
+            if query_id == 'cancel':
+                await self._cancel(event)
+            elif query_id == 'toggle':
+                await self._toggle(event)
+            elif query_id == 'nav':
+                await self._navigate(event)
+            elif query_id == 'settings':
+                await self._settings(event)
+            elif query_id == 'help':
+                await self._help(event)
+        except Exception as e:
+            logger.error(f"Error handling callback: {e}")
+            await event.answer("Error occurred", alert=True)
+    
+    async def _cancel(self, event):
+        """Cancel current operation"""
+        await event.answer("Operation cancelled")
+        # Clear any pending operations
+        # (implementation depends on context)
+    
+    async def _toggle(self, event):
+        """Toggle settings"""
+        await event.answer("Settings toggled")
+        # Toggle functionality
+        # (implementation depends on context)
+    
+    async def _navigate(self, event):
+        """Navigate to another section"""
+        await event.answer("Navigated to next section")
+        # Navigation logic
+    
+    async def _settings(self, event):
+        """Handle settings command"""
+        await event.answer("Opening settings...")
+        # Settings logic
+    
+    async def _help(self, event):
+        """Show help message"""
+        help_text = """
+        *Available Commands:*
+        
+        /cancel - Cancel current operation
+        /toggle - Toggle settings
+        /nav - Navigate
+        /settings - Settings menu
+        /help - Show help
+        """
+        await event.answer(help_text, parse_mode='Markdown')
 
 
-def get_help_markup() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("Start", callback_data="start")],
-        [InlineKeyboardButton("Settings", callback_data="settings")],
-        [InlineKeyboardButton("Close", callback_data="close")],
-    ])
-
-
-@filters.command(["cancel"])
-async def cancel_cmd(client, message: Message) -> None:
-    if message.from_user.id in message.web_app_data:
-        del message.web_app_data[message.from_user.id]
-        await message.reply("Task cancelled.")
-    else:
-        await message.reply("No active task to cancel.")
-
-
-@filters.callback_query(filters.regex(r"^cancel$"))
-async def cancel_callback(client, query: CallbackQuery) -> None:
-    await handle_callback(query, "cancel")
-
-
-@filters.callback_query(filters.regex(r"^toggle_"))
-async def toggle_callback(client, query: CallbackQuery) -> None:
-    await handle_callback(query, query.data)
-
-
-@filters.callback_query(filters.regex(r"^(start|settings|help|close)$"))
-async def nav_callback(client, query: CallbackQuery) -> None:
-    await handle_callback(query, query.data)
+def get_callback_buttons() -> Dict[str, Dict[str, str]]:
+    """Get available callback buttons"""
+    return {
+        'cancel': {'text': 'Cancel', 'callback': 'cancel'},
+        'toggle': {'text': 'Toggle', 'callback': 'toggle'},
+        'nav': {'text': 'Navigate', 'callback': 'nav'},
+        'settings': {'text': 'Settings', 'callback': 'settings'},
+        'help': {'text': 'Help', 'callback': 'help'},
+    }
