@@ -1,96 +1,127 @@
-import asyncio
-from typing import Optional
+#!/usr/bin/env python3
+"""
+Bot Client Implementation
+"""
 
-from pyrogram import Client as PyrogramClient
-import tgcrypto
+import asyncio
+import logging
+from typing import Any, Dict, List, Optional
+from telethon import TelegramClient
+from core.config import Config
+
+logger = logging.getLogger(__name__)
 
 
 class BotClient:
-    def __init__(self, token: str, plugins_dir: str = "plugins"):
+    """Base Telegram Client"""
+    
+    def __init__(self, token: str):
         self.token = token
-        self.plugins_dir = plugins_dir
-        self.client: Optional[PyrogramClient] = None
-        self._initialized = False
-
-    async def initialize(self) -> None:
-        if self._initialized:
-            return
-        self.client = PyrogramClient(
-            name="diskwala_bot",
-            api_id=config.API_ID,
-            api_hash=config.API_HASH,
-            bot_token=self.token,
-            plugins=dict(root=self.plugins_dir),
-        )
-        self._initialized = True
-
-    async def start(self) -> None:
-        if self.client is None:
-            await self.initialize()
-        await self.client.start()
-
-    async def stop(self) -> None:
-        if self.client:
-            await self.client.stop()
-
-    @property
-    def is_active(self) -> bool:
-        return self.client is not None and self.client.is_userbot
-
-
-class PremiumClient:
-    def __init__(self, session_name: str):
-        self.session_name = session_name
-        self.client: Optional[PyrogramClient] = None
-        self._initialized = False
-
-    async def initialize(self) -> None:
-        if self._initialized:
-            return
-        self.client = PyrogramClient(
-            name=self.session_name,
-            api_id=config.API_ID,
-            api_hash=config.API_HASH,
-            plugins=dict(root="plugins"),
-        )
-        await self.client.connect()
-        self._initialized = True
-
-    async def start(self) -> None:
-        if self.client is None:
-            await self.initialize()
-        await self.client.start()
-
-    async def stop(self) -> None:
-        if self.client:
-            await self.client.disconnect()
-
-    @property
-    def is_active(self) -> bool:
-        return self.client is not None and self.client.is_userbot
+        self.client = TelegramClient('session', token)
+        self.is_connected = False
+        
+    async def connect(self):
+        """Connect to Telegram"""
+        try:
+            await self.client.start()
+            self.is_connected = True
+            logger.info("Connected to Telegram successfully")
+            return True
+        except Exception as e:
+            logger.error(f"Failed to connect: {e}")
+            return False
+    
+    async def disconnect(self):
+        """Disconnect from Telegram"""
+        try:
+            await self.client.close()
+            self.is_connected = False
+            logger.info("Disconnected from Telegram")
+        except Exception as e:
+            logger.error(f"Error disconnecting: {e}")
+    
+    async def send_message(self, chat_id: int, text: str) -> Optional[Any]:
+        """Send a message to a chat"""
+        try:
+            message = await self.client.send_message(chat_id, text)
+            return message
+        except Exception as e:
+            logger.error(f"Failed to send message: {e}")
+            return None
+    
+    async def get_messages(self, chat_id: int, limit: int = 10) -> List[Any]:
+        """Get messages from a chat"""
+        try:
+            messages = []
+            async for message in self.client.iter_messages(chat_id, limit=limit):
+                messages.append(message)
+            return messages
+        except Exception as e:
+            logger.error(f"Failed to get messages: {e}")
+            return []
+    
+    async def download_file(self, file_id: str, save_path: str) -> Optional[str]:
+        """Download a file from Telegram"""
+        try:
+            message = await self.client.get_messages(file_id)
+            content = await message.download()
+            with open(save_path, 'wb') as f:
+                f.write(content)
+            return save_path
+        except Exception as e:
+            logger.error(f"Failed to download file: {e}")
+            return None
 
 
-def get_premium_client() -> Optional[PremiumClient]:
-    if config.PREMIUM_SESSION:
-        return PremiumClient(config.PREMIUM_SESSION)
-    return None
+class PremiumClient(BotClient):
+    """Premium Client with enhanced features"""
+    
+    def __init__(self, token: str):
+        super().__init__(token)
+        self.premium_features = True
+        self.upload_limit = 4GB
+        self.download_limit = 2GB
+        
+    async def upload_file(self, file_path: str, chat_id: int) -> Optional[Any]:
+        """Upload a file to Telegram"""
+        try:
+            with open(file_path, 'rb') as f:
+                file = await self.client.upload_file(f)
+                message = await self.client.send_file(
+                    chat_id,
+                    file,
+                    attributes=[
+                        {'filename': os.path.basename(file_path)}
+                    ]
+                )
+            return message
+        except Exception as e:
+            logger.error(f"Failed to upload file: {e}")
+            return None
+    
+    async def get_upload_client(self, file_size: int):
+        """Get appropriate upload client based on file size"""
+        if file_size < 100 * 1024 * 1024:  # 100MB
+            return self.upload_file
+        else:
+            # Use different method for large files
+            return self._upload_large_file
 
 
-async def check_premium_active() -> bool:
-    premium_client = get_premium_client()
-    if premium_client is None:
-        return False
-    await premium_client.initialize()
-    await premium_client.start()
-    active = premium_client.is_active
-    if active:
-        await premium_client.stop()
-    return active
+class BotClientFactory:
+    """Factory for creating bot clients"""
+    
+    @staticmethod
+    def create_client(token: str, premium: bool = False) -> 'BotClient':
+        """Create appropriate bot client"""
+        if premium:
+            return PremiumClient(token)
+        return BotClient(token)
 
 
-async def get_upload_client(file_size: int) -> PyrogramClient:
-    if file_size > 2 * 1024 * 1024 * 1024:
-        premium_client = get_premium_client()
-        if premium_client and await check_premium_active():
-            return premium_client.client
-    return BotClient(config.BOT_TOKEN).client
+def get_upload_client(file_size: int):
+    """Determine upload client based on file size"""
+    if file_size < 100 * 1024 * 1024:  # 100MB
+        return BotClient
+    else:
+        return PremiumClient
