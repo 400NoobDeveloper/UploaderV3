@@ -19,11 +19,6 @@ from handlers.download import SegmentedDownloader
 from handlers.resolver import LinkResolver
 from handlers.callback import CallbackHandler
 
-# Plugin modules are imported for their @filters.command side-effects
-from plugins import settings as _settings_plugin  # noqa: F401
-from plugins import bsetting as _bsetting_plugin   # noqa: F401
-from plugins import usettings as _usettings_plugin # noqa: F401
-
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -41,6 +36,8 @@ class DiskwalaBot:
         self.resolver = LinkResolver(config.BOT_TOKEN)
         self.callback_handler = CallbackHandler(config.BOT_TOKEN)
 
+        # plugins=root lets pyrogram import plugins/*.py and register
+        # the @Client.on_message handlers automatically.
         self.client = Client(
             name="diskwala_bot",
             api_id=config.API_ID,
