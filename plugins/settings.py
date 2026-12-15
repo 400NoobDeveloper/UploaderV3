@@ -1,4 +1,4 @@
-from pyrogram import filters
+from pyrogram import Client, filters
 from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 
@@ -44,11 +44,11 @@ HELP_TEXT = """
 """
 
 
-@filters.command(["start", "help"])
+@Client.on_message(filters.command(["start", "help"]))
 async def start_cmd(client, message: Message) -> None:
     await message.reply(START_TEXT, reply_markup=get_help_markup())
 
 
-@filters.command("settings")
+@Client.on_message(filters.command("settings"))
 async def settings_cmd(client, message: Message) -> None:
     await message.reply("Settings", reply_markup=get_settings_markup())
