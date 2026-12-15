@@ -1,7 +1,19 @@
 from pyrogram import filters
-from pyrogram.types import InlineKeyboardMarkup
+from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 
-from handlers.callback import get_help_markup
+
+def get_settings_markup() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⚙️ User Settings", callback_data="usettings")],
+        [InlineKeyboardButton("🛠 Bot Settings", callback_data="bsettings")],
+    ])
+
+
+def get_help_markup() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📖 Help", callback_data="help")],
+        [InlineKeyboardButton("⚙️ Settings", callback_data="settings")],
+    ])
 
 
 START_TEXT = """
@@ -14,7 +26,6 @@ Send me download links to upload files to Telegram.
 /help - Show help
 /settings - View settings
 """
-
 
 HELP_TEXT = """
 **Available Commands:**
