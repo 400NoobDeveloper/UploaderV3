@@ -7,98 +7,60 @@ UploaderV3 Main Bot
 import os
 import sys
 import logging
-from typing import Optional
 
-# Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core.config import Config
+from pyrogram import Client
+
+from core.config import config
 from core.dbmain import MongoDBManager
 from handlers.uploader import Uploader
 from handlers.download import SegmentedDownloader
 from handlers.resolver import LinkResolver
 from handlers.callback import CallbackHandler
-from plugins.settings import SettingsPlugin
-from plugins.bsetting import BotSettingsPlugin
-from plugins.usettings import UserSettingsPlugin
 
-# Setup logging
+# Plugin modules are imported for their @filters.command side-effects
+from plugins import settings as _settings_plugin  # noqa: F401
+from plugins import bsetting as _bsetting_plugin   # noqa: F401
+from plugins import usettings as _usettings_plugin # noqa: F401
+
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
 
 
 class DiskwalaBot:
     """Main Bot Class"""
-    
-    def __init__(self, token: str):
-        self.token = token
+
+    def __init__(self):
         self.db = MongoDBManager()
-        self.uploader = Uploader(token)
-        self.downloader = SegmentedDownloader(token)
-        self.resolver = LinkResolver(token)
-        self.callback_handler = CallbackHandler(token)
-        
-        # Initialize plugins
-        self.settings_plugin = SettingsPlugin(self)
-        self.bot_settings_plugin = BotSettingsPlugin(self)
-        self.user_settings_plugin = UserSettingsPlugin(self)
-        
-        self.is_running = False
-        
-    def start(self):
-        """Start the bot"""
-        self.is_running = True
-        logger.info("DiskwalaBot starting...")
-        # Initialize bot and start polling
-        # (Bot initialization logic would go here)
-        logger.info("DiskwalaBot is running!")
-        
-    def stop(self):
-        """Stop the bot"""
-        self.is_running = False
-        logger.info("DiskwalaBot stopping...")
-        
-    def handle_message(self, message):
-        """Handle incoming messages"""
-        # Route to appropriate handler
-        if message.get('type') == 'callback':
-            return self.callback_handler.handle_callback(message)
-        elif message.get('type') == 'download':
-            return self.downloader.process_download(message)
-        elif message.get('type') == 'upload':
-            return self.uploader.process_upload(message)
-        else:
-            logger.warning(f"Unknown message type: {message.get('type')}")
-            return None
-    
+        self.uploader = Uploader(config.BOT_TOKEN)
+        self.downloader = SegmentedDownloader(config.BOT_TOKEN)
+        self.resolver = LinkResolver(config.BOT_TOKEN)
+        self.callback_handler = CallbackHandler(config.BOT_TOKEN)
+
+        self.client = Client(
+            name="diskwala_bot",
+            api_id=config.API_ID,
+            api_hash=config.API_HASH,
+            bot_token=config.BOT_TOKEN,
+            plugins=dict(root="plugins"),
+        )
+
     def run(self):
-        """Run the bot main loop"""
-        try:
-            self.start()
-            # Main loop would be here
-            while self.is_running:
-                # Bot logic
-                pass
-        except Exception as e:
-            logger.error(f"Error in bot main loop: {e}")
-        finally:
-            self.stop()
+        logger.info("DiskwalaBot starting...")
+        self.client.run()
+        logger.info("DiskwalaBot stopped.")
 
 
 def main():
-    """Main entry point"""
-    if len(sys.argv) < 2:
-        print("Usage: python bot.py <bot_token>")
+    token = config.BOT_TOKEN or (sys.argv[1] if len(sys.argv) > 1 else None)
+    if not token:
+        print("Usage: BOT_TOKEN=<token> python bot.py <bot_token>")
         sys.exit(1)
-    
-    bot_token = sys.argv[1]
-    bot = DiskwalaBot(bot_token)
-    
-    # Run bot
-    bot.run()
+    DiskwalaBot().run()
 
 
 if __name__ == "__main__":
