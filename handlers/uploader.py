@@ -1,213 +1,220 @@
-import asyncio
+#!/usr/bin/env python3
+"""
+Uploader Class - Telegram file upload functionality
+"""
+
+from typing import Any, Dict, List, Optional, Tuple
+from telethon import TelegramClient
+from core.config import Config
+import logging
 import os
-import re
-from typing import Optional
+from pathlib import Path
 
-from pyrogram import filters
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message, CallbackQuery
-
-from core.client import BotClient, get_upload_client
-from core.config import config
-from core.dbmain import is_banned, get_user_settings
-from handlers.download import downloader
-from handlers.toolkits import (
-    humanbytes,
-    generate_thumbnail,
-    run_ffmpeg,
-    safe_mkdir,
-    safe_remove,
-    cleanup_temp_files,
-)
-from handlers.resolver import resolver
+logger = logging.getLogger(__name__)
 
 
 class Uploader:
-    def __init__(self, bot_client: BotClient):
-        self.bot_client = bot_client
-        self._semaphore = asyncio.Semaphore(config.MAX_CONCURRENT_TASKS)
-        self._user_tasks: dict[int, asyncio.Task] = {}
-        self._active_tasks = 0
-        self._lock = asyncio.Lock()
-
-    async def handle_message(self, message: Message) -> None:
-        if await is_banned(message.from_user.id):
-            await message.reply("You are banned from using this bot.")
-            return
-
-        text = message.text or ""
-        if not text:
-            if message.document and message.document.file_name.endswith(".txt"):
-                text = await message.download()
-                if text:
-                    await self._process_links(message, text)
-                return
-            await message.reply("Please send download links or a .txt file with links.")
-            return
-
-        await self._process_links(message, text)
-
-    async def _process_links(self, message: Message, text: str) -> None:
+    """Handles file uploads to Telegram"""
+    
+    def __init__(self, bot_token: str):
+        self.token = bot_token
+        self.client = TelegramClient('session', bot_token)
+        self.max_file_size = 50 * 1024 * 1024  # 50MB
+        self.uploaded_files = []
+        
+    async def connect(self):
+        """Connect to Telegram"""
         try:
-            items = await resolver.resolve(text)
-            if not items:
-                await message.reply("No valid links found.")
-                return
-
-            async with self._semaphore:
-                async with self._lock:
-                    if self._active_tasks >= config.MAX_CONCURRENT_TASKS:
-                        await message.reply("Too many tasks running. Please wait.")
-                        return
-                    self._active_tasks += 1
-
-                task = asyncio.create_task(self._upload_single(message, items[0]))
-                self._user_tasks[message.from_user.id] = task
-
-                await message.reply("Processing...")
-                await task
-
-                async with self._lock:
-                    self._active_tasks -= 1
-                    del self._user_tasks[message.from_user.id]
-
+            await self.client.start()
+            logger.info("Connected to Telegram")
+            return True
         except Exception as e:
-            await message.reply(f"Error: {str(e)}")
-            async with self._lock:
-                self._active_tasks -= 1
-                if message.from_user.id in self._user_tasks:
-                    del self._user_tasks[message.from_user.id]
-
-    async def _upload_single(self, message: Message, item: dict) -> None:
+            logger.error(f"Failed to connect: {e}")
+            return False
+    
+    async def disconnect(self):
+        """Disconnect from Telegram"""
         try:
-            settings = await get_user_settings(message.from_user.id)
-            output_path = os.path.join(config.DOWNLOAD_DIR, item["name"])
-            await safe_mkdir(config.DOWNLOAD_DIR)
-
-            await downloader.set_progress_callback(
-                lambda d, t: message.edit_text(f"{await downloader._report_progress(output_path, d)}")
-            )
-
-            await downloader.download(item["url"], output_path, item["headers"])
-
-            file_size = item["size"]
-            client = await get_upload_client(file_size)
-
-            if settings["split_files"] and file_size > config.SPLIT_SIZE * 1024 * 1024 * 1024:
-                await self._split_and_upload(message, output_path, client, settings)
-            else:
-                await self._upload_file(message, output_path, client, settings)
-
-            await safe_remove(output_path)
-            await cleanup_temp_files()
-
+            await self.client.close()
+            logger.info("Disconnected from Telegram")
         except Exception as e:
-            await message.reply(f"Upload failed: {str(e)}")
-            await safe_remove(output_path)
-            await cleanup_temp_files()
-        finally:
-            await downloader.set_progress_callback(None)
-
-    async def _split_and_upload(self, message: Message, output_path: str, client, settings) -> None:
-        temp_parts = []
+            logger.error(f"Error disconnecting: {e}")
+    
+    async def upload_file(
+        self,
+        file_path: str,
+        chat_id: int,
+        caption: Optional[str] = None,
+        filename: Optional[str] = None,
+        timeout: int = 60
+    ) -> Optional[Any]:
+        """Upload a file to Telegram"""
         try:
-            parts = await self._split_file(output_path, settings["filename_prefix"], settings["filename_suffix"])
-            for i, part in enumerate(parts):
-                await safe_mkdir(config.DOWNLOAD_DIR)
-                await self._upload_file(message, part, client, settings)
-                temp_parts.append(part)
-
-            await safe_remove(output_path)
-            for part in temp_parts:
-                await safe_remove(part)
-
-        except Exception as e:
-            await message.reply(f"Split upload failed: {str(e)}")
-            for part in temp_parts:
-                await safe_remove(part)
-        finally:
-            await cleanup_temp_files()
-
-    async def _split_file(self, input_path: str, prefix: str, suffix: str) -> list[str]:
-        parts = []
-        size = os.path.getsize(input_path)
-        chunk_size = config.SPLIT_SIZE * 1024 * 1024 * 1024
-        base_name = os.path.splitext(input_path)[0]
-        ext = os.path.splitext(input_path)[1]
-
-        for i in range(0, size, chunk_size):
-            part_name = f"{prefix}{base_name}.part{i//chunk_size + 1}{suffix}{ext}"
-            await run_ffmpeg(f" -ss {i/chunk_size} -i {input_path} -c copy -y {part_name}")
-            parts.append(part_name)
-        return parts
-
-    async def _upload_file(self, message: Message, file_path: str, client, settings) -> None:
-        file_size = os.path.getsize(file_path)
-        mime_type = self._guess_mime(file_path)
-        is_video = mime_type.startswith("video/")
-        is_audio = mime_type.startswith("audio/")
-
-        thumbnail = None
-        if is_video:
-            thumbnail = await generate_thumbnail(file_path)
-
-        caption = settings["caption_template"].replace("{filename}", os.path.basename(file_path)).replace("{size}", humanbytes(file_size))
-        filename = settings["filename_prefix"] + os.path.basename(file_path) + settings["filename_suffix"]
-
-        if is_video:
-            if settings["upload_as_video"]:
-                await client.send_video(
-                    message.chat.id,
-                    video=file_path,
+            # Check file size
+            file_size = os.path.getsize(file_path)
+            if file_size > self.max_file_size:
+                raise ValueError(f"File too large: {file_size} bytes")
+            
+            # Open file
+            with open(file_path, 'rb') as f:
+                file = await self.client.upload_file(
+                    file,
                     caption=caption,
-                    thumb=thumbnail,
-                    supports_streaming=True,
+                    filename=filename
                 )
-            else:
-                await client.send_document(
-                    message.chat.id,
-                    document=file_path,
-                    caption=caption,
-                    thumb=thumbnail,
-                )
-        elif is_audio:
-            if settings["upload_as_audio"]:
-                await client.send_audio(
-                    message.chat.id,
-                    audio=file_path,
-                    caption=caption,
-                )
-            else:
-                await client.send_document(
-                    message.chat.id,
-                    document=file_path,
-                    caption=caption,
-                )
-        else:
-            await client.send_document(
-                message.chat.id,
-                document=file_path,
+            
+            # Upload to Telegram
+            message = await self.client.send_file(
+                chat_id,
+                file,
                 caption=caption,
+                filename=filename,
+                progress_callback=self._progress_callback,
+                timeout=timeout
             )
-
-    def _guess_mime(self, path: str) -> str:
-        ext = os.path.splitext(path)[1].lower()
-        mime_map = {
-            ".mp4": "video/mp4",
-            ".avi": "video/x-msvideo",
-            ".mkv": "video/x-matroska",
-            ".mov": "video/quicktime",
-            ".mp3": "audio/mpeg",
-            ".wav": "audio/wav",
-            ".flac": "audio/flac",
+            
+            self.uploaded_files.append({
+                'file_path': file_path,
+                'message_id': message.id,
+                'file_size': file_size,
+                'upload_time': datetime.now()
+            })
+            
+            return message
+            
+        except Exception as e:
+            logger.error(f"Failed to upload file: {e}")
+            return None
+    
+    async def upload_multiple_files(
+        self,
+        file_paths: List[str],
+        chat_id: int,
+        batch_size: int = 10
+    ) -> List[Any]:
+        """Upload multiple files"""
+        messages = []
+        
+        for i, file_path in enumerate(file_paths):
+            try:
+                message = await self.upload_file(
+                    file_path,
+                    chat_id,
+                    caption=f"Uploading file {i+1}/{len(file_paths)}"
+                )
+                if message:
+                    messages.append(message)
+                    
+                # Progress update
+                progress = (i + 1) / len(file_paths) * 100
+                logger.info(f"Upload progress: {progress:.1f}%")
+                
+            except Exception as e:
+                logger.error(f"Failed to upload {file_path}: {e}")
+                continue
+        
+        return messages
+    
+    async def upload_from_url(
+        self,
+        url: str,
+        chat_id: int,
+        timeout: int = 60
+    ) -> Optional[Any]:
+        """Upload file from URL"""
+        try:
+            # Download file from URL
+            import requests
+            response = requests.get(url, timeout=30)
+            response.raise_for_status()
+            
+            # Save temporary file
+            temp_path = f"/tmp/download_{hash(url)}.bin"
+            with open(temp_path, 'wb') as f:
+                f.write(response.content)
+            
+            # Upload file
+            message = await self.upload_file(
+                temp_path,
+                chat_id,
+                filename=f"download_{hash(url)}.bin"
+            )
+            
+            # Clean up temp file
+            os.remove(temp_path)
+            
+            return message
+            
+        except Exception as e:
+            logger.error(f"Failed to upload from URL: {e}")
+            return None
+    
+    def _progress_callback(self, current: int, total: int):
+        """Progress callback for file upload"""
+        if total > 0:
+            progress = (current / total) * 100
+            logger.info(f"Upload progress: {progress:.1f}%")
+    
+    def get_uploaded_files(self) -> List[Dict[str, Any]]:
+        """Get list of uploaded files"""
+        return self.uploaded_files
+    
+    def get_upload_stats(self) -> Dict[str, Any]:
+        """Get upload statistics"""
+        return {
+            'total_uploaded': len(self.uploaded_files),
+            'total_size': sum(
+                f['file_size'] for f in self.uploaded_files
+            )
         }
-        return mime_map.get(ext, "application/octet-stream")
-
-    async def cancel_task(self, query: CallbackQuery) -> None:
-        user_id = query.from_user.id
-        if user_id in self._user_tasks:
-            self._user_tasks[user_id].cancel()
-            del self._user_tasks[user_id]
-            await query.message.edit_text("Task cancelled.")
 
 
-uploader = Uploader(BotClient(config.BOT_TOKEN))
+class UploadManager:
+    """Manages file uploads"""
+    
+    def __init__(self, bot_token: str):
+        self.uploader = Uploader(bot_token)
+        self.uploaded_files = []
+        self.max_retries = 3
+        
+    async def upload_with_retry(
+        self,
+        file_path: str,
+        chat_id: int,
+        caption: Optional[str] = None
+    ) -> Optional[Any]:
+        """Upload file with retry logic"""
+        for attempt in range(self.max_retries):
+            try:
+                message = await self.uploader.upload_file(
+                    file_path,
+                    chat_id,
+                    caption=caption
+                )
+                
+                if message:
+                    self.uploaded_files.append(message)
+                    return message
+                
+            except Exception as e:
+                logger.error(f"Attempt {attempt+1} failed: {e}")
+                if attempt == self.max_retries - 1:
+                    raise
+        
+        return None
+    
+    def get_max_file_size(self) -> int:
+        """Get maximum allowed file size"""
+        return self.uploader.max_file_size
+    
+    async def bulk_upload(self, files: List[str], chat_id: int):
+        """Upload multiple files"""
+        messages = []
+        for file_path in files:
+            message = await self.upload_with_retry(
+                file_path,
+                chat_id
+            )
+            if message:
+                messages.append(message)
+        return messages
