@@ -1,6 +1,6 @@
 import os
-from dataclasses import dataclass
-from typing import Optional
+from dataclasses import dataclass, field
+from typing import Optional, List
 
 
 @dataclass
@@ -10,7 +10,7 @@ class Config:
     BOT_TOKEN: str
     MONGO_URI: str
     OWNER_ID: int
-    ADMINS: list[int]
+    ADMINS: List[int] = field(default_factory=list)
     DB_NAME: str = "urlupload"
     PREMIUM_SESSION: Optional[str] = None
     LOG_CHANNEL: Optional[int] = None
@@ -21,43 +21,44 @@ class Config:
     SPLIT_SIZE: float = 1.95
 
 
+def _env(name: str) -> Optional[str]:
+    v = os.getenv(name)
+    return v.strip() if v and v.strip() else None
+
+
 def load_config() -> Config:
-    api_id = int(os.getenv("API_ID"))
-    api_hash = os.getenv("API_HASH")
-    bot_token = os.getenv("BOT_TOKEN")
-    mongo_uri = os.getenv("MONGO_URI")
-    db_name = os.getenv("DB_NAME", "urlupload")
-    owner_id = int(os.getenv("OWNER_ID"))
-    admins_raw = os.getenv("ADMINS", "")
-    admins = [int(x.strip()) for x in admins_raw.split() if x.strip()]
-    premium_session = os.getenv("PREMIUM_SESSION")
-    log_channel = os.getenv("LOG_CHANNEL")
-    if log_channel:
-        log_channel = int(log_channel)
-    port = int(os.getenv("PORT", "8080"))
-    download_dir = os.getenv("DOWNLOAD_DIR", "downloads")
-    max_concurrent = int(os.getenv("MAX_CONCURRENT_TASKS", "3"))
-    segments = int(os.getenv("SEGMENTS", "8"))
-    split_size = float(os.getenv("SPLIT_SIZE", "1.95"))
+    api_id = _env("API_ID")
+    api_hash = _env("API_HASH")
+    bot_token = _env("BOT_TOKEN")
+    mongo_uri = _env("MONGO_URI")
+    owner_id = _env("OWNER_ID")
 
-    if not api_id or not api_hash or not bot_token or not mongo_uri or not owner_id or not admins:
-        raise ValueError("Missing required environment variables: API_ID, API_HASH, BOT_TOKEN, MONGO_URI, OWNER_ID, ADMINS")
+    missing = [n for n, v in {
+        "API_ID": api_id, "API_HASH": api_hash, "BOT_TOKEN": bot_token,
+        "MONGO_URI": mongo_uri, "OWNER_ID": owner_id,
+    }.items() if not v]
+    if missing:
+        raise ValueError(f"Missing required environment variables: {', '.join(missing)}")
 
+    admins_raw = os.getenv("ADMINS", "") or ""
+    admins = [int(x) for x in admins_raw.replace(",", " ").split() if x.strip()]
+
+    log_channel = _env("LOG_CHANNEL")
     return Config(
-        API_ID=api_id,
+        API_ID=int(api_id),
         API_HASH=api_hash,
         BOT_TOKEN=bot_token,
         MONGO_URI=mongo_uri,
-        OWNER_ID=owner_id,
+        OWNER_ID=int(owner_id),
         ADMINS=admins,
-        DB_NAME=db_name,
-        PREMIUM_SESSION=premium_session,
-        LOG_CHANNEL=log_channel,
-        PORT=port,
-        DOWNLOAD_DIR=download_dir,
-        MAX_CONCURRENT_TASKS=max_concurrent,
-        SEGMENTS=segments,
-        SPLIT_SIZE=split_size,
+        DB_NAME=os.getenv("DB_NAME", "urlupload"),
+        PREMIUM_SESSION=_env("PREMIUM_SESSION"),
+        LOG_CHANNEL=int(log_channel) if log_channel else None,
+        PORT=int(os.getenv("PORT", "8080")),
+        DOWNLOAD_DIR=os.getenv("DOWNLOAD_DIR", "downloads"),
+        MAX_CONCURRENT_TASKS=int(os.getenv("MAX_CONCURRENT_TASKS", "3")),
+        SEGMENTS=int(os.getenv("SEGMENTS", "8")),
+        SPLIT_SIZE=float(os.getenv("SPLIT_SIZE", "1.95")),
     )
 
 
