@@ -5,6 +5,7 @@ Bot Client Implementation
 
 import asyncio
 import logging
+import os
 from typing import Any, Dict, List, Optional
 from telethon import TelegramClient
 from core.config import Config
@@ -79,8 +80,8 @@ class PremiumClient(BotClient):
     def __init__(self, token: str):
         super().__init__(token)
         self.premium_features = True
-        self.upload_limit = 4GB
-        self.download_limit = 2GB
+        self.upload_limit = 4 * 1024 * 1024 * 1024  # 4GB
+        self.download_limit = 2 * 1024 * 1024 * 1024  # 2GB
         
     async def upload_file(self, file_path: str, chat_id: int) -> Optional[Any]:
         """Upload a file to Telegram"""
