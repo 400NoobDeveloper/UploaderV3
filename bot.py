@@ -13,7 +13,7 @@ from typing import Optional
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core.config import Config
-from core.dbmain import DatabaseManager
+from core.dbmain import MongoDBManager
 from handlers.uploader import Uploader
 from handlers.download import SegmentedDownloader
 from handlers.resolver import LinkResolver
@@ -35,7 +35,7 @@ class DiskwalaBot:
     
     def __init__(self, token: str):
         self.token = token
-        self.db = DatabaseManager()
+        self.db = MongoDBManager()
         self.uploader = Uploader(token)
         self.downloader = SegmentedDownloader(token)
         self.resolver = LinkResolver(token)
