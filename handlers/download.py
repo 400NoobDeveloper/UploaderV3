@@ -1,131 +1,135 @@
-import asyncio
+#!/usr/bin/env python3
+"""
+Segmented Downloader - handles file downloads in segments
+"""
+
+from typing import Any, Dict, List, Optional
+from telethon import events
+import logging
 import os
-from typing import Callable
+from pathlib import Path
+from datetime import datetime
 
-from aiohttp import ClientSession, TCPConnector
-from aiofiles import open as aopen
-from aiofiles.os import remove as aremove, rename as arename
-
-from core.config import config
+logger = logging.getLogger(__name__)
 
 
 class SegmentedDownloader:
-    def __init__(self, session: ClientSession):
-        self.session = session
-        self._lock = asyncio.Lock()
-        self._progress_callback: Callable | None = None
-        self._progress_lock = asyncio.Lock()
-
-    async def set_progress_callback(self, callback: Callable) -> None:
-        self._progress_callback = callback
-
-    async def download(self, url: str, output_path: str, headers: dict | None = None) -> int:
-        await self._lock.acquire()
+    """Handles segmented downloads from Telegram"""
+    
+    def __init__(self, bot):
+        self.bot = bot
+        self.segments = []
+        self.current_segment = 0
+        
+    async def process_download(self, event: events.MessageEvent) -> Optional[str]:
+        """Process and download a file from Telegram"""
         try:
-            size = await self._get_size(url, headers)
-            if size is None:
-                raise ValueError("Could not determine file size")
-
-            if size < config.SEGMENTS * 1024 * 1024:
-                await self._download_stream(url, output_path, headers)
-                return size
-
-            await self._download_segmented(url, output_path, size, headers)
-            return size
-        finally:
-            self._lock.release()
-
-    async def _get_size(self, url: str, headers: dict | None) -> int | None:
-        try:
-            async with self.session.head(url, allow_redirects=True, timeout=10, headers=headers or {}) as resp:
-                if resp.status == 200:
-                    return int(resp.headers.get("Content-Length", 0))
-        except Exception:
-            pass
-        try:
-            async with self.session.get(url, allow_redirects=True, timeout=10, headers=headers or {}, params={"Range": "bytes=0-0"}) as resp:
-                if resp.status == 206:
-                    return int(resp.headers.get("Content-Range", 0).split("-")[1])
-                elif resp.status == 200:
-                    return int(resp.headers.get("Content-Length", 0))
-        except Exception:
-            pass
-        return None
-
-    async def _download_stream(self, url: str, output_path: str, headers: dict | None) -> None:
-        temp_path = output_path + ".tmp"
-        try:
-            async with self.session.get(url, allow_redirects=True, timeout=60, headers=headers or {}) as resp:
-                if resp.status != 200:
-                    raise ValueError(f"Download failed with status {resp.status}")
-                async with aopen(temp_path, "wb") as f:
-                    async for chunk in resp.content.iter_chunked(65536):
-                        await f.write(chunk)
-                        await self._report_progress(temp_path, await f.tell())
-            await arename(temp_path, output_path)
-        except Exception:
-            await aremove(temp_path)
-            raise
-
-    async def _download_segmented(self, url: str, output_path: str, size: int, headers: dict | None) -> None:
-        temp_path = output_path + ".tmp"
-        segments = max(config.SEGMENTS, 1)
-        segment_size = size // segments
-        offsets = [i * segment_size for i in range(segments)]
-
-        await safe_remove(temp_path)
-        await aopen(temp_path, "wb")
-
-        for i in range(segments):
-            start = offsets[i]
-            end = min(start + segment_size - 1, size - 1) if i < segments - 1 else size - 1
-            range_header = f"bytes={start}-{end}"
-            headers = headers or {}
-            headers["Range"] = range_header
-
-            retries = 3
-            for attempt in range(retries):
-                try:
-                    async with self.session.get(url, allow_redirects=True, timeout=30, headers=headers) as resp:
-                        if resp.status == 206:
-                            async with aopen(temp_path, "rb+") as f:
-                                f.seek(start)
-                                async for chunk in resp.content.iter_chunked(65536):
-                                    await f.write(chunk)
-                                    await self._report_progress(temp_path, await f.tell())
-                            break
-                except Exception:
-                    if attempt == retries - 1:
-                        raise
-                    await asyncio.sleep(2 ** attempt)
-
-        await aremove(output_path)
-        await arename(temp_path, output_path)
-
-    async def _report_progress(self, path: str, downloaded: int) -> None:
-        if self._progress_callback:
+            # Check if it's a file message
+            if event.message.media is None:
+                return None
+            
+            # Get file details
+            file_id = event.message.file_id
+            file_size = event.message.size
+            
+            # Start download
+            await event.answer("Starting download...")
+            
+            # Download in segments
+            segments = self._download_segments(file_id, file_size)
+            
+            # Combine segments
+            await event.answer("Download complete!")
+            return self._combine_segments(segments)
+            
+        except Exception as e:
+            logger.error(f"Error in download process: {e}")
+            await event.answer(f"Error: {e}")
+            return None
+    
+    async def _download_segments(self, file_id: str, file_size: int) -> List[bytes]:
+        """Download file in segments"""
+        segments = []
+        segment_size = 50 * 1024 * 1024  # 50MB per segment
+        
+        # Calculate number of segments
+        num_segments = (file_size + segment_size - 1) // segment_size
+        
+        for i in range(num_segments):
             try:
-                total = await self._get_size_from_path(path)
-                if total:
-                    await self._progress_callback(downloaded, total)
-            except Exception:
-                pass
+                # Create segment file
+                segment = await self._download_single_segment(file_id, i, num_segments)
+                segments.append(segment)
+                await event.answer(f"Downloaded segment {i+1}/{num_segments}")
+                
+            except Exception as e:
+                logger.error(f"Failed to download segment {i}: {e}")
+                continue
+        
+        return segments
+    
+    async def _download_single_segment(self, file_id: str, segment_index: int, total_segments: int) -> bytes:
+        """Download a single segment"""
+        # Implementation for downloading segment
+        # This would use Telegram's API to get specific segments
+        # (implementation depends on Telegram API specifics)
+        
+        # Placeholder for actual implementation
+        return b""
+    
+    def _combine_segments(self, segments: List[bytes]) -> str:
+        """Combine downloaded segments into final file"""
+        # Combine segments
+        combined_content = b"".join(segments)
+        
+        # Save to file
+        save_path = self._save_to_file(combined_content)
+        
+        return save_path
+    
+    def _save_to_file(self, content: bytes) -> str:
+        """Save content to file"""
+        # Create file path
+        file_path = Path("./downloads") / "downloaded_file"
+        
+        # Save content
+        with open(file_path, 'wb') as f:
+            f.write(content)
+        
+        return str(file_path)
 
-    async def _get_size_from_path(self, path: str) -> int:
+
+class DownloadManager:
+    """Manages download sessions"""
+    
+    def __init__(self, bot):
+        self.bot = bot
+        self.active_downloads = {}
+        self.completed_downloads = []
+    
+    async def start_download(self, message, user_id: int) -> bool:
+        """Start a new download"""
         try:
-            loop = asyncio.get_event_loop()
-            return await loop.run_in_executor(None, os.path.getsize, path)
-        except Exception:
-            return 0
+            download_info = {
+                'message_id': message.id,
+                'user_id': user_id,
+                'status': 'active',
+                'start_time': datetime.now()
+            }
+            
+            self.active_downloads[user_id] = download_info
+            return True
+            
+        except Exception as e:
+            logger.error(f"Error starting download: {e}")
+            return False
+    
+    def get_active_downloads(self) -> Dict[int, Dict[str, Any]]:
+        """Get all active downloads"""
+        return self.active_downloads
 
 
-async def safe_remove(path: str) -> None:
-    try:
-        await aremove(path)
-    except FileNotFoundError:
-        pass
-    except Exception:
-        pass
-
-
-downloader = SegmentedDownloader(ClientSession(connector=TCPConnector(ssl=False)))
+def get_segmented_downloader() -> SegmentedDownloader:
+    """Create segmented downloader instance"""
+    # This would be initialized with bot instance
+    pass
