@@ -21,16 +21,16 @@ class SegmentedDownloader:
         self.segments = []
         self.current_segment = 0
         
-    async def process_download(self, event: events.Message) -> Optional[str]:
+    async def process_download(self, event: events.NewMessage) -> Optional[str]:
         """Process and download a file from Telegram"""
         try:
             # Check if it's a file message
-            if event.media is None:
+            if event.message is None:
                 return None
             
             # Get file details
-            file_id = event.message_id
-            file_size = getattr(event, 'size', 0)
+            file_id = event.message.file_id
+            file_size = event.message.size if hasattr(event.message, 'size') else 0
             
             # Start download
             await event.answer("Starting download...")
